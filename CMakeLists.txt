@@ -67,8 +67,20 @@ function(add_kpm_module MODULE_NAME)
     )
 
 
+    set(KPM_RELOC_LINKER_CMD "")
+    if(CMAKE_LINKER)
+        list(APPEND KPM_RELOC_LINKER_CMD ${CMAKE_LINKER} -r -o ${MODULE_NAME}.kpm)
+    else()
+        list(APPEND KPM_RELOC_LINKER_CMD ${CMAKE_C_COMPILER})
+        if(CMAKE_C_COMPILER_TARGET)
+            list(APPEND KPM_RELOC_LINKER_CMD --target=${CMAKE_C_COMPILER_TARGET})
+        endif()
+        list(APPEND KPM_RELOC_LINKER_CMD -nostdlib -r -o ${MODULE_NAME}.kpm)
+    endif()
+    list(APPEND KPM_RELOC_LINKER_CMD "$<TARGET_OBJECTS:${MODULE_NAME}_obj>")
+
     add_custom_target(${MODULE_NAME}.kpm ALL
-            COMMAND ${CMAKE_C_COMPILER} -r -o ${MODULE_NAME}.kpm "$<TARGET_OBJECTS:${MODULE_NAME}_obj>"
+            COMMAND ${KPM_RELOC_LINKER_CMD}
             DEPENDS ${MODULE_NAME}_obj
             COMMENT "Generating ${MODULE_NAME}.kpm"
             WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
@@ -100,5 +112,4 @@ foreach(child ${CHILD_MODULES})
         add_subdirectory(kpms/${child})
     endif()
 endforeach()
-
 

@@ -195,6 +195,7 @@ extern void (*kfunc___split_huge_pmd)(void *vma, void *pmd, unsigned long addres
 extern int16_t vma_vm_mm_offset;
 /* mm_pgd_offset: use mm_struct_offset.pgd_offset from KP framework (linux/mm_types.h) */
 /* NOTE: mm_page_table_lock_offset and mm_mmap_lock_offset_dyn are NOT used (lockless) */
+extern bool wxshadow_offsets_synced;
 
 /* mm->context.id offset for ASID (detected at runtime) */
 extern int16_t mm_context_id_offset;

@@ -484,6 +484,7 @@ int scan_vma_struct_offsets(void)
     void *vma;
     int i;
     int found = 0;
+    u64 mm_q0 = 0, mm_q1 = 0, mm_q2 = 0;
 
     pr_info("wxshadow: scanning vm_area_struct offsets...\n");
 
@@ -497,14 +498,33 @@ int scan_vma_struct_offsets(void)
         goto use_default;
     }
 
+    safe_read_u64((unsigned long)mm + 0x0, &mm_q0);
+    safe_read_u64((unsigned long)mm + 0x8, &mm_q1);
+    safe_read_u64((unsigned long)mm + 0x10, &mm_q2);
+    pr_info("wxshadow: current mm=%px, first qwords: [0x0]=0x%llx [0x8]=0x%llx [0x10]=0x%llx\n",
+            mm, mm_q0, mm_q1, mm_q2);
+
     /* First field of mm_struct is mmap (first VMA) */
     if (!safe_read_ptr((unsigned long)mm, &vma) || !vma) {
-        pr_warn("wxshadow: no VMA in current mm, using default offset\n");
+        pr_warn("wxshadow: no VMA in current mm, mm[0]=0x%llx, using default offset\n",
+                mm_q0);
         kfunc_mmput(mm);
         goto use_default;
     }
 
-    pr_info("wxshadow: scanning VMA at %px for mm pointer %px\n", vma, mm);
+    pr_info("wxshadow: scanning VMA candidate at %px for mm pointer %px\n", vma, mm);
+    if (!is_kva((unsigned long)vma)) {
+        pr_warn("wxshadow: VMA candidate %px is not a kernel VA, old mmap-first assumption may be invalid\n",
+                vma);
+    } else {
+        u64 v0 = 0, v1 = 0, v2 = 0, v3 = 0;
+        safe_read_u64((unsigned long)vma + 0x0, &v0);
+        safe_read_u64((unsigned long)vma + 0x8, &v1);
+        safe_read_u64((unsigned long)vma + 0x10, &v2);
+        safe_read_u64((unsigned long)vma + 0x18, &v3);
+        pr_info("wxshadow: VMA candidate fields: [0x0]=0x%llx [0x8]=0x%llx [0x10]=0x%llx [0x18]=0x%llx\n",
+                v0, v1, v2, v3);
+    }
 
     /* Search for vm_mm field in vma_struct */
     for (i = 0x10; i < 0x80; i += 8) {
@@ -530,8 +550,13 @@ int scan_vma_struct_offsets(void)
     return 0;
 
 use_default:
-    vma_vm_mm_offset = 0x40;
-    pr_info("wxshadow: using default vm_mm offset: 0x%x\n", vma_vm_mm_offset);
+    /*
+     * Minimal compatibility fallback for the current device/kernel.
+     * Real vm_area_struct.vm_mm offset was verified from on-device BTF.
+     */
+    vma_vm_mm_offset = 0x10;
+    pr_info("wxshadow: using default vm_mm offset: 0x%x (BTF-verified fallback for current kernel)\n",
+            vma_vm_mm_offset);
     return 0;
 }
 

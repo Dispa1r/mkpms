@@ -252,35 +252,72 @@ u64 *get_user_pte(void *mm, unsigned long addr, void **ptlp)
     u64 *pte;
     u64 pgd_val, pud_val, pmd_val;
 
+    if (!mm) {
+        pr_err("wxshadow: get_user_pte(mm=NULL, addr=0x%lx)\n", addr);
+        return NULL;
+    }
+    if (!is_kva((unsigned long)mm)) {
+        pr_err("wxshadow: get_user_pte suspicious mm=%px for addr=0x%lx (not kernel VA)\n",
+               mm, addr);
+        return NULL;
+    }
+
     pgd = wxshadow_pgd_offset(mm, addr);
-    if (!pgd || !is_kva((unsigned long)pgd))
+    if (!pgd || !is_kva((unsigned long)pgd)) {
+        pr_err("wxshadow: get_user_pte invalid pgd=%px mm=%px addr=0x%lx pgd_off=0x%x\n",
+               pgd, mm, addr, mm_struct_offset.pgd_offset);
         return NULL;
-    if (!safe_read_u64((unsigned long)pgd, &pgd_val))
+    }
+    if (!safe_read_u64((unsigned long)pgd, &pgd_val)) {
+        pr_err("wxshadow: get_user_pte failed to read pgd entry mm=%px pgd=%px addr=0x%lx\n",
+               mm, pgd, addr);
         return NULL;
-    if (pgd_val == 0)
+    }
+    if (pgd_val == 0) {
+        pr_err("wxshadow: get_user_pte pgd entry is zero mm=%px pgd=%px addr=0x%lx\n",
+               mm, pgd, addr);
         return NULL;
+    }
 
     if (wx_page_level == 4) {
         /* 4-level page tables: PGD -> PUD -> PMD -> PTE */
         pud = wxshadow_pud_offset(pgd, addr);
-        if (!pud)
+        if (!pud) {
+            pr_err("wxshadow: get_user_pte failed at PUD level mm=%px pgd=%px pgd_val=0x%llx addr=0x%lx\n",
+                   mm, pgd, pgd_val, addr);
             return NULL;
-        if (!safe_read_u64((unsigned long)pud, &pud_val))
+        }
+        if (!safe_read_u64((unsigned long)pud, &pud_val)) {
+            pr_err("wxshadow: get_user_pte failed to read pud entry mm=%px pud=%px addr=0x%lx\n",
+                   mm, pud, addr);
             return NULL;
-        if (pud_val == 0)
+        }
+        if (pud_val == 0) {
+            pr_err("wxshadow: get_user_pte pud entry is zero mm=%px pud=%px addr=0x%lx\n",
+                   mm, pud, addr);
             return NULL;
+        }
 
         pmd = wxshadow_pmd_offset(pud, addr);
     } else {
         /* 3-level page tables: PGD -> PMD -> PTE (no PUD) */
         pmd = wxshadow_pmd_offset(pgd, addr);
     }
-    if (!pmd)
+    if (!pmd) {
+        pr_err("wxshadow: get_user_pte failed at PMD level mm=%px addr=0x%lx page_level=%d\n",
+               mm, addr, wx_page_level);
         return NULL;
-    if (!safe_read_u64((unsigned long)pmd, &pmd_val))
+    }
+    if (!safe_read_u64((unsigned long)pmd, &pmd_val)) {
+        pr_err("wxshadow: get_user_pte failed to read pmd entry mm=%px pmd=%px addr=0x%lx\n",
+               mm, pmd, addr);
         return NULL;
-    if (pmd_val == 0)
+    }
+    if (pmd_val == 0) {
+        pr_err("wxshadow: get_user_pte pmd entry is zero mm=%px pmd=%px addr=0x%lx\n",
+               mm, pmd, addr);
         return NULL;
+    }
 
     /* Block mapping: caller should have called wxshadow_try_split_pmd() first */
     if (pmd_sect(pmd_val)) {
@@ -543,6 +580,14 @@ static int wxshadow_page_switch_mapping_locked(struct wxshadow_page *page,
     if (!mm) {
         pr_err("wxshadow: [switch] vma_mm returned NULL\n");
         return -1;
+    }
+
+    pr_info("wxshadow: [switch] vma=%px addr=%lx range=%lx-%lx vm_mm_off=0x%x mm=%px target_pfn=%lx prot=0x%llx\n",
+            vma, addr, vma_start(vma), vma_end(vma), vma_vm_mm_offset, mm,
+            target_pfn, prot);
+    if (!is_kva((unsigned long)mm)) {
+        pr_err("wxshadow: [switch] suspicious mm=%px extracted from vma=%px at off=0x%x\n",
+               mm, vma, vma_vm_mm_offset);
     }
 
     pte = get_user_pte(mm, addr, NULL);

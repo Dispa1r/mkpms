@@ -125,6 +125,7 @@ void (*kfunc___split_huge_pmd)(void *vma, void *pmd, unsigned long address,
 int16_t vma_vm_mm_offset = -1;
 /* mm_pgd_offset: use mm_struct_offset.pgd_offset from KP framework */
 /* NOTE: mm_page_table_lock_offset and mm_mmap_lock_offset_dyn removed (lockless) */
+bool wxshadow_offsets_synced = false;
 
 /* mm->context.id offset for ASID (detected at runtime, -1 = not detected) */
 int16_t mm_context_id_offset = -1;
@@ -1532,6 +1533,9 @@ static long wxshadow_init(const char *args, const char *event, void *__user rese
     pr_info("wxshadow: use prctl(0x%x, pid, addr) to delete breakpoint\n", PR_WXSHADOW_DEL_BP);
     pr_info("wxshadow: use prctl(0x%x, pid, addr, buf, len) to patch shadow\n", PR_WXSHADOW_PATCH);
     pr_info("wxshadow: use prctl(0x%x, pid, addr) to release shadow\n", PR_WXSHADOW_RELEASE);
+    pr_info("wxshadow: use prctl(0x%x, &offset_sync) to sync BTF-derived offsets\n",
+            PR_WXSHADOW_SET_OFFSETS);
+    pr_warn("wxshadow: offset sync REQUIRED before SET_BP/SET_REG/PATCH; unsynced requests will be rejected\n");
     if (kfunc_do_page_fault) {
         pr_info("wxshadow: read hiding ENABLED (do_page_fault hooked)\n");
     } else {

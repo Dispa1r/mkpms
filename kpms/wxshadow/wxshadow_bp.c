@@ -349,8 +349,11 @@ static int wxshadow_acquire_write_ctx(void *mm, unsigned long addr,
 {
     int ret;
 
-    if (!ctx)
+    if (!ctx) {
+        pr_err("wxshadow: [%s] acquire_write_ctx got NULL ctx for addr=%lx\n",
+               op ? op : "unknown", addr);
         return -22;
+    }
 
     memset(ctx, 0, sizeof(*ctx));
     ctx->op = op;
@@ -390,8 +393,13 @@ static void wxshadow_abort_write_ctx(struct wxshadow_write_ctx *ctx)
 static int wxshadow_activate_write_ctx(struct wxshadow_write_ctx *ctx,
                                        bool force_activation)
 {
-    if (!ctx || !ctx->page_info)
+    if (!ctx || !ctx->page_info) {
+        pr_err("wxshadow: [%s] activate_write_ctx invalid ctx=%px page=%px force=%d addr=%lx\n",
+               ctx && ctx->op ? ctx->op : "unknown",
+               ctx, ctx ? ctx->page_info : NULL, force_activation,
+               ctx ? ctx->page_addr : 0UL);
         return -22;
+    }
 
     if (!force_activation && !ctx->needs_activation)
         return 0;
@@ -452,8 +460,11 @@ enum wxshadow_shadow_flush_mode {
 static int copy_original_page_to_shadow(struct wxshadow_page *page_info,
                                         const void *orig_kaddr)
 {
-    if (!page_info || !page_info->shadow_page || !orig_kaddr)
+    if (!page_info || !page_info->shadow_page || !orig_kaddr) {
+        pr_err("wxshadow: copy_original_page_to_shadow invalid args page=%px shadow=%px orig=%px\n",
+               page_info, page_info ? page_info->shadow_page : NULL, orig_kaddr);
         return -22;  /* EINVAL */
+    }
 
     memcpy(page_info->shadow_page, orig_kaddr, PAGE_SIZE);
     return 0;
@@ -461,8 +472,13 @@ static int copy_original_page_to_shadow(struct wxshadow_page *page_info,
 
 static int wxshadow_prepare_new_write_ctx(struct wxshadow_write_ctx *ctx)
 {
-    if (!ctx || !ctx->page_info || !ctx->is_new)
+    if (!ctx || !ctx->page_info || !ctx->is_new) {
+        pr_err("wxshadow: [%s] prepare_new_write_ctx invalid ctx=%px page=%px is_new=%d addr=%lx\n",
+               ctx && ctx->op ? ctx->op : "unknown", ctx,
+               ctx ? ctx->page_info : NULL, ctx ? ctx->is_new : 0,
+               ctx ? ctx->page_addr : 0UL);
         return -22;
+    }
 
     return copy_original_page_to_shadow(ctx->page_info, ctx->orig_kaddr);
 }
@@ -476,8 +492,12 @@ static int write_shadow_bytes(struct wxshadow_page *page_info,
     unsigned long shadow_vaddr;
 
     if (!page_info || !page_info->shadow_page || !src || len == 0 ||
-        offset + len > PAGE_SIZE)
+        offset + len > PAGE_SIZE) {
+        pr_err("wxshadow: write_shadow_bytes invalid args page=%px shadow=%px src=%px page_addr=%lx offset=%lx len=%lu\n",
+               page_info, page_info ? page_info->shadow_page : NULL, src,
+               page_addr, offset, len);
         return -22;  /* EINVAL */
+    }
 
     shadow_vaddr = (unsigned long)page_info->shadow_page;
     memcpy((void *)(shadow_vaddr + offset), src, len);
@@ -911,8 +931,11 @@ int wxshadow_do_set_bp(void *mm, unsigned long addr)
     pr_info("wxshadow: [set_bp] addr=%lx\n", addr);
 
     ret = wxshadow_acquire_write_ctx(mm, addr, "set_bp", &ctx);
-    if (ret < 0)
+    if (ret < 0) {
+        pr_err("wxshadow: [set_bp] acquire_write_ctx failed for %lx: %d\n",
+               addr, ret);
         return ret;
+    }
 
     bp_idx = ensure_bp_slot(ctx.page_info, addr);
     if (bp_idx < 0) {
@@ -926,12 +949,18 @@ int wxshadow_do_set_bp(void *mm, unsigned long addr)
         ret = write_shadow_u32(ctx.page_info, ctx.page_addr, offset,
                                WXSHADOW_BRK_INSN,
                                WXSHADOW_SHADOW_FLUSH_CACHELINE, true);
-        if (ret < 0)
+        if (ret < 0) {
+            pr_err("wxshadow: [set_bp] write_shadow_u32(existing) failed for %lx offset=%lx: %d\n",
+                   addr, offset, ret);
             goto out_abort;
+        }
         wxshadow_mark_bp_dirty(ctx.page_info, offset);
         ret = wxshadow_activate_write_ctx(&ctx, false);
-        if (ret < 0)
+        if (ret < 0) {
+            pr_err("wxshadow: [set_bp] activate(existing) failed for %lx: %d\n",
+                   addr, ret);
             goto out_abort;
+        }
         pr_info("wxshadow: bp at %lx (existing page)\n", addr);
         wxshadow_put_write_ctx(&ctx);
         return 0;
@@ -939,13 +968,19 @@ int wxshadow_do_set_bp(void *mm, unsigned long addr)
 
     /* Copy original to shadow and write BRK */
     ret = wxshadow_prepare_new_write_ctx(&ctx);
-    if (ret < 0)
+    if (ret < 0) {
+        pr_err("wxshadow: [set_bp] prepare_new_write_ctx failed for %lx: %d\n",
+               addr, ret);
         goto out_abort;
+    }
     ret = write_shadow_u32(ctx.page_info, ctx.page_addr, offset,
                            WXSHADOW_BRK_INSN,
                            WXSHADOW_SHADOW_FLUSH_PAGE, false);
-    if (ret < 0)
+    if (ret < 0) {
+        pr_err("wxshadow: [set_bp] write_shadow_u32(new) failed for %lx offset=%lx: %d\n",
+               addr, offset, ret);
         goto out_abort;
+    }
     wxshadow_mark_bp_dirty(ctx.page_info, offset);
 
     ret = wxshadow_activate_write_ctx(&ctx, true);
@@ -954,7 +989,8 @@ int wxshadow_do_set_bp(void *mm, unsigned long addr)
                 addr, ctx.page_info->pfn_original, ctx.page_info->pfn_shadow);
         wxshadow_put_write_ctx(&ctx);
     } else {
-        pr_err("wxshadow: [set_bp] switch failed\n");
+        pr_err("wxshadow: [set_bp] activate(new) failed for %lx: %d\n",
+               addr, ret);
         goto out_abort;
     }
 
@@ -1099,13 +1135,18 @@ int wxshadow_do_patch(void *mm, unsigned long addr, void __user *buf, unsigned l
         return -14;  /* EFAULT */
 
     ret = wxshadow_acquire_write_ctx(mm, addr, "patch", &ctx);
-    if (ret < 0)
+    if (ret < 0) {
+        pr_err("wxshadow: [patch] acquire_write_ctx failed for %lx: %d\n",
+               addr, ret);
         goto out_free;
+    }
 
     if (!ctx.is_new) {
         ret = upsert_patch_record(ctx.page_info, offset, len, patch_data,
                                   &old_patch_data, &rebuild_len);
         if (ret < 0) {
+            pr_err("wxshadow: [patch] upsert(existing) failed for %lx offset=%lx len=%lu: %d\n",
+                   addr, offset, len, ret);
             wxshadow_put_write_ctx(&ctx);
             goto out_free;
         }
@@ -1113,12 +1154,16 @@ int wxshadow_do_patch(void *mm, unsigned long addr, void __user *buf, unsigned l
 
         ret = wxshadow_rebuild_shadow_range(ctx.page_info, offset, rebuild_len);
         if (ret < 0) {
+            pr_err("wxshadow: [patch] rebuild(existing) failed for %lx offset=%lx len=%lu rebuild_len=%lu: %d\n",
+                   addr, offset, len, rebuild_len, ret);
             wxshadow_put_write_ctx(&ctx);
             goto out_free;
         }
 
         ret = wxshadow_activate_write_ctx(&ctx, false);
         if (ret < 0) {
+            pr_err("wxshadow: [patch] activate(existing) failed for %lx: %d\n",
+                   addr, ret);
             wxshadow_put_write_ctx(&ctx);
             goto out_free;
         }
@@ -1135,16 +1180,25 @@ int wxshadow_do_patch(void *mm, unsigned long addr, void __user *buf, unsigned l
 
     /* Build shadow: original content + patch overlay */
     ret = wxshadow_prepare_new_write_ctx(&ctx);
-    if (ret < 0)
+    if (ret < 0) {
+        pr_err("wxshadow: [patch] prepare_new_write_ctx failed for %lx: %d\n",
+               addr, ret);
         goto out_free_page;
+    }
     ret = upsert_patch_record(ctx.page_info, offset, len, patch_data, NULL, NULL);
-    if (ret < 0)
+    if (ret < 0) {
+        pr_err("wxshadow: [patch] upsert(new) failed for %lx offset=%lx len=%lu: %d\n",
+               addr, offset, len, ret);
         goto out_free_page;
+    }
     patch_data = NULL;  /* ownership moved to page record */
 
     ret = wxshadow_rebuild_shadow_range(ctx.page_info, offset, len);
-    if (ret < 0)
+    if (ret < 0) {
+        pr_err("wxshadow: [patch] rebuild(new) failed for %lx offset=%lx len=%lu: %d\n",
+               addr, offset, len, ret);
         goto out_free_page;
+    }
 
     ctx.page_info->nr_bps = 0;
 
@@ -1154,6 +1208,8 @@ int wxshadow_do_patch(void *mm, unsigned long addr, void __user *buf, unsigned l
                 ctx.page_addr, offset, len, ctx.page_info->pfn_original,
                 ctx.page_info->pfn_shadow);
     } else {
+        pr_err("wxshadow: [patch] activate(new) failed for %lx: %d\n",
+               addr, ret);
         goto out_free_page;
     }
 
@@ -1238,6 +1294,89 @@ static void *resolve_pid_to_mm(pid_t pid)
     return mm;
 }
 
+static bool is_wxshadow_prctl_option(int option)
+{
+    switch (option) {
+    case PR_WXSHADOW_SET_BP:
+    case PR_WXSHADOW_SET_REG:
+    case PR_WXSHADOW_DEL_BP:
+    case PR_WXSHADOW_SET_TLB_MODE:
+    case PR_WXSHADOW_GET_TLB_MODE:
+    case PR_WXSHADOW_PATCH:
+    case PR_WXSHADOW_RELEASE:
+    case PR_WXSHADOW_SET_OFFSETS:
+        return true;
+    default:
+        return false;
+    }
+}
+
+static int wxshadow_apply_offset_sync(const struct wxshadow_offset_sync *cfg)
+{
+    if (!cfg)
+        return -22;
+
+    if (cfg->magic != WXSHADOW_OFFSET_SYNC_MAGIC) {
+        pr_err("wxshadow: [offsets] bad magic: 0x%x\n", cfg->magic);
+        return -22;
+    }
+
+    if (cfg->size < sizeof(*cfg)) {
+        pr_err("wxshadow: [offsets] bad size: %u\n", cfg->size);
+        return -22;
+    }
+
+    if ((cfg->flags & (WXSHADOW_OFFSET_VALID_VM_MM | WXSHADOW_OFFSET_VALID_MM_PGD)) !=
+        (WXSHADOW_OFFSET_VALID_VM_MM | WXSHADOW_OFFSET_VALID_MM_PGD)) {
+        pr_err("wxshadow: [offsets] incomplete flags=0x%x, both vm_mm and pgd are required\n",
+               cfg->flags);
+        return -22;
+    }
+
+    if (cfg->flags & WXSHADOW_OFFSET_VALID_VM_MM) {
+        if (cfg->vm_area_vm_mm_offset < 0 ||
+            cfg->vm_area_vm_mm_offset > 0x200 ||
+            (cfg->vm_area_vm_mm_offset & 0x7)) {
+            pr_err("wxshadow: [offsets] invalid vm_mm offset: 0x%x\n",
+                   (u16)cfg->vm_area_vm_mm_offset);
+            return -22;
+        }
+        pr_info("wxshadow: [offsets] vm_area_struct.vm_mm: 0x%x -> 0x%x\n",
+                (u16)vma_vm_mm_offset, (u16)cfg->vm_area_vm_mm_offset);
+        vma_vm_mm_offset = cfg->vm_area_vm_mm_offset;
+    }
+
+    if (cfg->flags & WXSHADOW_OFFSET_VALID_MM_PGD) {
+        if (cfg->mm_struct_pgd_offset < 0 ||
+            cfg->mm_struct_pgd_offset > 0x800 ||
+            (cfg->mm_struct_pgd_offset & 0x7)) {
+            pr_err("wxshadow: [offsets] invalid mm->pgd offset: 0x%x\n",
+                   (u16)cfg->mm_struct_pgd_offset);
+            return -22;
+        }
+        pr_info("wxshadow: [offsets] mm_struct.pgd: 0x%x -> 0x%x\n",
+                (u16)mm_struct_offset.pgd_offset, (u16)cfg->mm_struct_pgd_offset);
+        mm_struct_offset.pgd_offset = cfg->mm_struct_pgd_offset;
+    }
+
+    wxshadow_offsets_synced = true;
+    pr_info("wxshadow: [offsets] applied flags=0x%x vm_mm=0x%x pgd=0x%x\n",
+            cfg->flags, (u16)vma_vm_mm_offset, (u16)mm_struct_offset.pgd_offset);
+    return 0;
+}
+
+static bool wxshadow_option_requires_offset_sync(int option)
+{
+    switch (option) {
+    case PR_WXSHADOW_SET_BP:
+    case PR_WXSHADOW_SET_REG:
+    case PR_WXSHADOW_PATCH:
+        return true;
+    default:
+        return false;
+    }
+}
+
 void prctl_before(hook_fargs4_t *args, void *udata)
 {
     int option = (int)syscall_argn(args, 0);
@@ -1250,7 +1389,7 @@ void prctl_before(hook_fargs4_t *args, void *udata)
     pid_t pid;
 
     /* Only track wxshadow prctl calls for in-flight counting */
-    if (option < PR_WXSHADOW_SET_BP || option > PR_WXSHADOW_RELEASE)
+    if (!is_wxshadow_prctl_option(option))
         return;
 
     WX_HANDLER_ENTER();
@@ -1259,7 +1398,33 @@ void prctl_before(hook_fargs4_t *args, void *udata)
     if (mm_context_id_offset < 0)
         try_scan_mm_context_id_offset();
 
+    if (wxshadow_option_requires_offset_sync(option) && !wxshadow_offsets_synced) {
+        pr_err("wxshadow: [prctl] rejecting op=0x%x until PR_WXSHADOW_SET_OFFSETS is applied\n",
+               option);
+        args->ret = -13; /* EACCES */
+        args->skip_origin = 1;
+        WX_HANDLER_EXIT();
+        return;
+    }
+
     switch (option) {
+    case PR_WXSHADOW_SET_OFFSETS:
+    {
+        struct wxshadow_offset_sync *cfg;
+
+        cfg = copy_from_user_via_pte((void __user *)arg2, sizeof(*cfg));
+        if (!cfg) {
+            args->ret = -14;
+            args->skip_origin = 1;
+            break;
+        }
+        ret = wxshadow_apply_offset_sync(cfg);
+        kfunc_kfree(cfg);
+        args->ret = ret;
+        args->skip_origin = 1;
+        break;
+    }
+
     case PR_WXSHADOW_SET_BP:
         pid = (pid_t)arg2;
         mm = resolve_pid_to_mm(pid);

@@ -23,6 +23,22 @@
 #define PR_WXSHADOW_GET_TLB_MODE 0x57580005 /* WX + 5: Get TLB flush mode */
 #define PR_WXSHADOW_PATCH       0x57580006  /* WX + 6: Patch shadow page via kernel VA */
 #define PR_WXSHADOW_RELEASE     0x57580008  /* WX + 8: Release shadow */
+#define PR_WXSHADOW_SET_OFFSETS 0x57580009  /* WX + 9: Override struct offsets from user/BTF */
+
+/* Offset sync payload */
+#define WXSHADOW_OFFSET_SYNC_MAGIC       0x57584254U /* 'WXBT' */
+#define WXSHADOW_OFFSET_VALID_VM_MM      (1U << 0)
+#define WXSHADOW_OFFSET_VALID_MM_PGD     (1U << 1)
+
+struct wxshadow_offset_sync {
+    u32 magic;
+    u16 size;
+    u16 flags;
+    s16 vm_area_vm_mm_offset;
+    s16 mm_struct_pgd_offset;
+    s16 reserved0;
+    s16 reserved1;
+};
 
 /* TLB flush modes */
 enum wxshadow_tlb_mode {
